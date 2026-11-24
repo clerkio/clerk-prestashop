@@ -67,7 +67,7 @@ class ClerkCustomerModuleFrontController extends ClerkAbstractFrontController
 
             $language_iso = Language::getIsoById($this->getLanguageId()) ? strtoupper(Language::getIsoById($this->getLanguageId())) : null;
 
-            $sql = "SELECT c.`id_customer` AS `id`, gl.`name` AS `gender`, c.`lastname`, c.`firstname`, c.`email`, c.`newsletter` AS `subscribed`, c.`optin`, cg.id_group AS `customer_group_id`
+            $sql = "SELECT c.`id_customer` AS `id`, gl.`name` AS `gender`, c.`lastname`, c.`firstname`, c.`email`, c.`newsletter` AS `subscribed`, c.`newsletter_date_add`, c.`optin`, cg.id_group AS `customer_group_id`
             FROM " . _DB_PREFIX_ . "customer c
             LEFT JOIN " . _DB_PREFIX_ . "shop s ON (s.id_shop = c.id_shop)
             LEFT JOIN " . _DB_PREFIX_ . "gender g ON (g.id_gender = c.id_gender)
@@ -132,12 +132,15 @@ class ClerkCustomerModuleFrontController extends ClerkAbstractFrontController
             }
 
             $customers = array_values($customers_map);
+            foreach ($customers as $index => $customer) {
+                $customers[$index] = $this->addSubscriptionDate($customer, $get_sub_status);
+            }
 
             if($get_sub_status && $get_email){
                 if (version_compare(_PS_VERSION_, '1.7.0', '>=')) {
                     // Default newsletter table for ^1.7.0 is ps_emailsubscription
                     $query = new DbQuery();
-                    $query->select('CONCAT(\'N\', e.`id`) AS `id`, e.`email`, e.`active` AS `subscribed`');
+                    $query->select('CONCAT(\'N\', e.`id`) AS `id`, e.`email`, e.`active` AS `subscribed`, e.`newsletter_date_add`');
                     $query->from('emailsubscription', 'e');
                     $query->leftJoin('shop', 's', 's.id_shop = e.id_shop');
                     $query->leftJoin('lang', 'l', 'l.id_lang = e.id_lang');
@@ -146,7 +149,7 @@ class ClerkCustomerModuleFrontController extends ClerkAbstractFrontController
                 }elseif(version_compare(_PS_VERSION_, '1.6.0', '>=')) {
                     // Default newsletter table for ^1.6.0 is ps_newsletter
                     $query = new DbQuery();
-                    $query->select('CONCAT(\'N\', n.`id`) AS `id`, n.`email`, n.`active` AS `subscribed`');
+                    $query->select('CONCAT(\'N\', n.`id`) AS `id`, n.`email`, n.`active` AS `subscribed`, n.`newsletter_date_add`');
                     $query->from('newsletter', 'n');
                     $query->leftJoin('shop', 's', 's.id_shop = n.id_shop');
                     $query->where('n.id_shop = ' . $this->getShopId());
@@ -155,6 +158,7 @@ class ClerkCustomerModuleFrontController extends ClerkAbstractFrontController
                 if(!empty($non_customers)){
                     foreach ($non_customers as $index => $subscriber){
                         $non_customers[$index]['subscribed'] = $subscriber['subscribed'] == 1;
+                        $non_customers[$index] = $this->addSubscriptionDate($non_customers[$index], true);
                     }
                     $customers = array_merge($customers, $non_customers);
                 }
@@ -169,6 +173,40 @@ class ClerkCustomerModuleFrontController extends ClerkAbstractFrontController
             $this->logger->error('ERROR getJsonResponse', ['error' => $e->getMessage()]);
 
         }
+    }
+
+    /**
+     * Replace newsletter_date_add with the fields Clerk compares subscription
+     * changes by. PrestaShop sets it when someone subscribes and keeps it after
+     * an unsubscribe, so it is only sent for subscribed rows, as a subscribe
+     * date. Dates are stored in the shop's time zone, which PrestaShop makes
+     * PHP's default, so they are sent with their offset.
+     *
+     * @param array $row
+     * @param bool $with_status
+     * @return array
+     */
+    protected function addSubscriptionDate($row, $with_status)
+    {
+        $date_add = isset($row['newsletter_date_add']) ? $row['newsletter_date_add'] : null;
+        unset($row['newsletter_date_add']);
+
+        $subscribed = isset($row['subscribed']) && !is_array($row['subscribed'])
+            && ($row['subscribed'] === true || $row['subscribed'] === 1 || $row['subscribed'] === '1');
+
+        if (!$with_status || !$subscribed || empty($date_add) || strpos($date_add, '0000-00-00') === 0) {
+            return $row;
+        }
+
+        try {
+            $date = new DateTime($date_add);
+            $row['subscription_date'] = $date->format(DateTime::ATOM);
+            $row['subscription_date_kind'] = 'subscribe';
+        } catch (Exception $e) {
+            $this->logger->warn('Unreadable newsletter_date_add', ['value' => $date_add]);
+        }
+
+        return $row;
     }
 
     /**
