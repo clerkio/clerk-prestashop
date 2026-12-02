@@ -183,6 +183,13 @@ class ClerkCustomerModuleFrontController extends ClerkAbstractFrontController
      * the one writer that moves it on a re-subscribe, writes it with SQL NOW(),
      * so MySQL's own zone is the right one to read it in.
      *
+     * On customer accounts it is mostly the first opt-in: Customer::add() sets
+     * it in PHP when the account is created, and a later re-subscribe does not
+     * move it. Clerk ignores a subscribe date older than its own last change
+     * and falls back to noticing the change, so an old date is safe but adds
+     * little. Customer::add() uses PHP's zone; on a shop whose PHP and MySQL
+     * zones differ, that date is off by the difference.
+     *
      * @param array $row
      * @param bool $with_status
      * @return array
